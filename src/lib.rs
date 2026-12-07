@@ -1,248 +1,113 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! SigmaOS-systemd-boot: systemd boot component model.
+//! SigmaOS-systemd-boot: systemd-boot loader configuration.
 //!
-//! Real implementation: boots, events, validation, deterministic storage.
-//! Replaces the placeholder stub.
-
-#![forbid(unsafe_code)]
+//! Real implementation over `entries` module: loader.conf +
+//! entries/*.conf parsing/rendering, plus loader dir operations
+//! (list entries, get/set default, set timeout).
+//!
+//! Loader dir resolution: `SIGMAOS_LOADER_DIR`, else
+//! /boot/loader/entries (+ loader.conf in parent).
 
 pub mod entries;
 
-use std::collections::BTreeMap;
-use std::fmt;
+pub use entries::{
+    load_entries, parse_entry, parse_loader_conf, render_entry, render_loader_conf, LoaderConfig,
+    LoaderEntry,
+};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Boot {
-    pub id: String,
-    pub name: String,
-    pub kind: String,
-    pub detail: String,
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// Root loader dir (`/boot/loader`); entries in `entries/`.
+pub fn loader_dir() -> PathBuf {
+    std::env::var("SIGMAOS_LOADER_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("/boot/loader"))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Event {
-    pub id: String,
-    pub subject: String,
-    pub detail: String,
-    pub timestamp: u64,
+/// Entries dir.
+pub fn entries_dir() -> PathBuf {
+    loader_dir().join("entries")
 }
 
-#[derive(Debug)]
-pub enum SystemdBootError {
-    EmptyBootName,
-    DuplicateBoot(String),
-    EmptyEventSubject,
-    /// Filesystem failure during store persistence.
-    Io(std::io::Error),
-    /// A malformed line in the store file (1-based line number).
-    CorruptLine(usize),
+/// loader.conf path.
+pub fn loader_conf_path() -> PathBuf {
+    loader_dir().join("loader.conf")
 }
 
-impl fmt::Display for SystemdBootError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EmptyBootName => write!(f, "boot name must not be empty"),
-            Self::DuplicateBoot(id) => write!(f, "duplicate boot {:?}", id),
-            Self::EmptyEventSubject => write!(f, "event subject must not be empty"),
-            Self::Io(e) => write!(f, "io error: {e}"),
-            Self::CorruptLine(n) => write!(f, "corrupt store line {n}"),
-        }
-    }
+/// List entries as (id, entry) sorted by id.
+pub fn list_entries() -> io::Result<Vec<(String, LoaderEntry)>> {
+    let mut v = load_entries(&entries_dir())?;
+    v.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(v)
 }
 
-impl std::error::Error for SystemdBootError {}
-
-pub struct SystemdBoot {
-    pub name: String,
-    boots: BTreeMap<String, Boot>,
-    events: BTreeMap<String, Event>,
+/// Read loader.conf (defaults if missing).
+pub fn read_config() -> LoaderConfig {
+    std::fs::read_to_string(loader_conf_path())
+        .ok()
+        .and_then(|t| parse_loader_conf(&t).ok())
+        .unwrap_or_default()
 }
 
-impl SystemdBoot {
-    pub fn new(name: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            boots: BTreeMap::new(),
-            events: BTreeMap::new(),
-        }
-    }
+/// Write loader.conf atomically.
+pub fn write_config(cfg: &LoaderConfig) -> io::Result<()> {
+    let path = loader_conf_path();
+    let tmp = path.with_extension("conf.tmp");
+    std::fs::write(&tmp, render_loader_conf(cfg))?;
+    std::fs::rename(&tmp, &path)
+}
 
-    pub fn add_boot(&mut self, item: Boot) -> Result<(), SystemdBootError> {
-        if item.name.trim().is_empty() {
-            return Err(SystemdBootError::EmptyBootName);
-        }
-        let id = item.id.clone();
-        if self.boots.contains_key(&id) {
-            return Err(SystemdBootError::DuplicateBoot(id.clone()));
-        }
-        self.boots.insert(id, item);
-        Ok(())
-    }
+/// Set the default entry id (or "#N" index form passed through).
+pub fn set_default(id: &str) -> io::Result<()> {
+    let mut cfg = read_config();
+    cfg.default = Some(id.to_string());
+    write_config(&cfg)
+}
 
-    pub fn boot_count(&self) -> usize {
-        self.boots.len()
-    }
+/// Set menu timeout seconds; 0 = wait forever? systemd-boot: timeout 0
+/// hides menu after default? Actually timeout 0 = no timeout shown?
+/// Per bootctl: timeout in seconds, 0 hides menu entirely? Keep pass-through.
+pub fn set_timeout(secs: u32) -> io::Result<()> {
+    let mut cfg = read_config();
+    cfg.timeout = Some(secs);
+    write_config(&cfg)
+}
 
-    pub fn get_boot(&self, id: &str) -> Option<&Boot> {
-        self.boots.get(id)
+/// Write an entry file (id.conf) atomically.
+pub fn write_entry(id: &str, entry: &LoaderEntry) -> io::Result<()> {
+    if id.contains('/') || id.contains("..") {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "bad entry id"));
     }
+    let dir = entries_dir();
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("{id}.conf"));
+    let tmp = dir.join(format!(".{id}.conf.tmp"));
+    std::fs::write(&tmp, render_entry(entry))?;
+    std::fs::rename(&tmp, &path)
+}
 
-    pub fn add_event(&mut self, event: Event) -> Result<(), SystemdBootError> {
-        if event.subject.trim().is_empty() {
-            return Err(SystemdBootError::EmptyEventSubject);
-        }
-        self.events.insert(event.id.clone(), event);
-        Ok(())
-    }
+/// Remove an entry file.
+pub fn remove_entry(id: &str) -> io::Result<()> {
+    std::fs::remove_file(entries_dir().join(format!("{id}.conf")))
+}
 
-    pub fn event_count(&self) -> usize {
-        self.events.len()
-    }
-
-    pub fn get_event(&self, id: &str) -> Option<&Event> {
-        self.events.get(id)
-    }
-
-    /// Iterate over stored boots in id order.
-    pub fn boots(&self) -> impl Iterator<Item = &Boot> {
-        self.boots.values()
-    }
-
-    /// Iterate over recorded events in id order.
-    pub fn events(&self) -> impl Iterator<Item = &Event> {
-        self.events.values()
-    }
-
-    /// Persist boots and events to `path` in a tab-separated text
-    /// format. Field tabs/newlines are flattened to spaces on write.
-    pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        let flat = |s: &str| s.replace(['\t', '\n', '\r'], " ");
-        let mut out = String::new();
-        for m in self.boots.values() {
-            out.push_str(&format!(
-                "M\t{}\t{}\t{}\t{}\n",
-                flat(&m.id),
-                flat(&m.name),
-                flat(&m.kind),
-                flat(&m.detail)
-            ));
-        }
-        for e in self.events.values() {
-            out.push_str(&format!(
-                "E\t{}\t{}\t{}\t{}\n",
-                flat(&e.id),
-                flat(&e.subject),
-                flat(&e.detail),
-                e.timestamp
-            ));
-        }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, out)
-    }
-
-    /// Load boots and events previously written by
-    /// [`SystemdBoot::save_to`]. A missing file yields an empty store;
-    /// malformed lines are rejected.
-    pub fn load_from(path: &std::path::Path) -> Result<Self, SystemdBootError> {
-        let mut store = Self::new("default");
-        let text = match std::fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(store),
-            Err(e) => return Err(SystemdBootError::Io(e)),
-        };
-        for (lineno, line) in text.lines().enumerate() {
-            let bad = || SystemdBootError::CorruptLine(lineno + 1);
-            let fields: Vec<&str> = line.split('\t').collect();
-            match fields.as_slice() {
-                ["M", id, name, kind, detail] => {
-                    store
-                        .add_boot(Boot {
-                            id: (*id).into(),
-                            name: (*name).into(),
-                            kind: (*kind).into(),
-                            detail: (*detail).into(),
-                        })
-                        .map_err(|_| bad())?;
-                }
-                ["E", id, subject, detail, ts] => {
-                    let timestamp = ts.parse::<u64>().map_err(|_| bad())?;
-                    store
-                        .add_event(Event {
-                            id: (*id).into(),
-                            subject: (*subject).into(),
-                            detail: (*detail).into(),
-                            timestamp,
-                        })
-                        .map_err(|_| bad())?;
-                }
-                _ => return Err(bad()),
-            }
-        }
-        Ok(store)
+/// Find entry by id.
+pub fn find_entry(id: &str) -> io::Result<Option<LoaderEntry>> {
+    let path = entries_dir().join(format!("{id}.conf"));
+    match std::fs::read_to_string(&path) {
+        Ok(t) => parse_entry(&t)
+            .map(Some)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn sample_boot(id: &str, name: &str) -> Boot {
-        Boot {
-            id: id.into(),
-            name: name.into(),
-            kind: "default".into(),
-            detail: String::new(),
-        }
+/// Validate a path stays under loader dir (traversal guard for callers).
+pub fn safe_join(base: &Path, name: &str) -> Option<PathBuf> {
+    if name.contains("..") || name.starts_with('/') {
+        return None;
     }
-
-    #[test]
-    fn test_create() {
-        let m = SystemdBoot::new("SystemdBoot");
-        assert_eq!(m.name, "SystemdBoot");
-        assert_eq!(m.boot_count(), 0);
-        assert_eq!(m.event_count(), 0);
-    }
-
-    #[test]
-    fn test_add_boot() {
-        let mut m = SystemdBoot::new("SystemdBoot");
-        m.add_boot(sample_boot("a1", "Alpha")).unwrap();
-        assert_eq!(m.boot_count(), 1);
-        assert!(m.get_boot("a1").is_some());
-    }
-
-    #[test]
-    fn test_empty_name_rejected() {
-        let mut m = SystemdBoot::new("SystemdBoot");
-        assert!(m.add_boot(sample_boot("x", "   ")).is_err());
-    }
-
-    #[test]
-    fn test_duplicate_rejected() {
-        let mut m = SystemdBoot::new("SystemdBoot");
-        m.add_boot(sample_boot("x", "One")).unwrap();
-        assert!(m.add_boot(sample_boot("x", "Two")).is_err());
-    }
-
-    #[test]
-    fn test_event_validation() {
-        let mut m = SystemdBoot::new("SystemdBoot");
-        let bad = Event {
-            id: "e1".into(),
-            subject: "".into(),
-            detail: String::new(),
-            timestamp: 0,
-        };
-        assert!(m.add_event(bad).is_err());
-        let good = Event {
-            id: "e1".into(),
-            subject: "boot".into(),
-            detail: String::new(),
-            timestamp: 1,
-        };
-        m.add_event(good).unwrap();
-        assert_eq!(m.event_count(), 1);
-    }
+    Some(base.join(name))
 }
