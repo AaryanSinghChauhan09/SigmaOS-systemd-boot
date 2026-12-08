@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! SigmaOS-systemd-boot — systemd-boot loader CLI.
 //!
 //! Commands:
