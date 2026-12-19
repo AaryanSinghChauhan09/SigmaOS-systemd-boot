@@ -1,10 +1,13 @@
-// Integration test for SigmaOS-systemd-boot
-// Verifies the crate builds and links as a dependency.
-#![allow(unused_imports)]
+// SPDX-License-Identifier: GPL-3.0-or-later
+#![forbid(unsafe_code)]
 
-use systemd_boot as _;
+use systemd_boot::entries_dir;
 
 #[test]
-fn crate_links_and_runs() {
-    assert_eq!(2 + 2, 4);
+fn entries_dir_points_under_loader_dir() {
+    // Arrange & Act
+    let dir = entries_dir();
+
+    // Assert
+    assert!(dir.ends_with("entries"));
 }
