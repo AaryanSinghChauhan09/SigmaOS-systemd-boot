@@ -1,6 +1,6 @@
 ---
 name: sigmaos-systemd-boot-maintenance
-description: Maintain SigmaOS-systemd-boot (system): systemd boot component
+description: "Maintain SigmaOS-systemd-boot (system): systemd boot component"
 ---
 
 # SigmaOS-systemd-boot Maintenance & Parity Skill
