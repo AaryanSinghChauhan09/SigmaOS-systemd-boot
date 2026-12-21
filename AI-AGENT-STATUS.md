@@ -7,12 +7,12 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 ## Current working status
 
 - **Component:** SigmaOS-systemd-boot
-- **Description:** systemd boot component
+- **Description:** systemd-boot loader configuration
 - **Implementation:** Rust — 4 source file(s), ~499 LOC + 1 shell script(s), ~77 LOC
 - **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 3
-- **Last commit:** docs: refresh STATUS.md what's-next + skill maturity + generated snapshots (2026-12-21)
-- **Working tree:** 1 uncommitted change(s)
+- **Last commit:** docs: qualify iso/debian-live path as SigmaOS-ISO repo (2026-12-21)
+- **Working tree:** 2 uncommitted change(s)
 
 ## Connection status
 

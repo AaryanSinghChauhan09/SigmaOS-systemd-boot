@@ -3,7 +3,7 @@ name = "SigmaOS-systemd-boot"
 tier = 2
 stability = "beta"
 language = "rust"
-description = "systemd boot component"
+description = "systemd-boot loader configuration"
 upstream = []
 
 [contract]

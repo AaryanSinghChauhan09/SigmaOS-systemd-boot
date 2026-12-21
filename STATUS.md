@@ -4,7 +4,7 @@
 
 ## 1. Current Working Status
 
-- **Description:** systemd boot component
+- **Description:** systemd-boot loader configuration
 - **Working State:** **Implemented & Tested**
 - **Component Metadata:** Name `SigmaOS-systemd-boot` · Version `0.1.0` · Kind `boot` · Category `Boot`
 - **Declared Maturity:** `Implemented` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No
