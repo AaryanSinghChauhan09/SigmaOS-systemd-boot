@@ -4,7 +4,7 @@ systemd boot component
 
 ## Component contract
 
-- **Provides:** component
+- **Provides:** `sigmaos-systemd-boot`
 - **Maturity:** Implemented
 - **Language:** rust
 
