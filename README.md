@@ -1,6 +1,6 @@
 # SigmaOS-systemd-boot
 
-- **Description:** systemd boot component
+- **Description:** systemd-boot loader configuration
 - **Language:** rust · **Maturity:** Implemented
 - **Implementation:** Rust crate — 3 source file(s), ~486 non-empty LOC
 - **Tests:** `tests/` present
